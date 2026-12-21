@@ -164,16 +164,18 @@ def hero():
 
 
 # ---------- BUTTONS ----------
-def button(name, label, kind):
+def button(name, label, kind, pad=12):
+    """Pill button with transparent padding baked in, since Top.gg strips cell padding."""
     W, H = 300, 72
+    P = pad
     if kind == "fill":
-        bg = f'<rect x="1" y="1" width="{W-2}" height="{H-2}" rx="36" fill="{SKY}"/>'
+        bg = f'<rect x="1" y="{P+1}" width="{W-2}" height="{H-2}" rx="36" fill="{SKY}"/>'
         fg = NAVY
     else:
-        bg = f'<rect x="2" y="2" width="{W-4}" height="{H-4}" rx="34" fill="{DEEP}" stroke="{SKY}" stroke-width="3"/>'
+        bg = f'<rect x="2" y="{P+2}" width="{W-4}" height="{H-4}" rx="34" fill="{DEEP}" stroke="{SKY}" stroke-width="3"/>'
         fg = WHITE
-    t = text(BOLD, label, 21, W / 2, 44, fg, track=0.12, anchor="middle")
-    save(name, svg(W, H, bg + t))
+    t = text(BOLD, label, 21, W / 2, P + 44, fg, track=0.12, anchor="middle")
+    save(name, svg(W, H + 2 * P, bg + t))
 
 
 # ---------- SECTION HEADERS ----------
@@ -305,6 +307,7 @@ for f, n, t in [("h-how.svg", "01", "HOW IT WORKS"), ("h-drop.svg", "02", "THREE
                 ("h-protect.svg", "05", "PROTECTIONS"), ("h-challenge.svg", "06", "CLAIM CHALLENGES"),
                 ("h-mod.svg", "07", "MOD TOOLS"), ("h-commands.svg", "08", "COMMANDS")]:
     header(f, n, t)
+spacer("sp-16.svg", 16)
 spacer("sp-32.svg", 32)
 spacer("sp-64.svg", 64)
 spacer("sp-88.svg", 88)

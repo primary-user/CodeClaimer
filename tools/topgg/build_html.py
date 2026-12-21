@@ -26,15 +26,30 @@ def text(html, center=False):
     add(f'<div{" align=\"center\"" if center else ""}>{html}</div>')
 
 def table(head, rows, widths):
-    h = "".join(f'<th align="left"{f" width=\"{w}\"" if w else ""}>{c}</th>' for c, w in zip(head, widths))
-    r = "".join("<tr>" + "".join(f'<td valign="top">{c}</td>' for c in row) + "</tr>\n" for row in rows)
-    add(f'<table width="100%" cellpadding="8" cellspacing="0">\n<tr>{h}</tr>\n{r}</table>')
+    """Top.gg strips cellpadding, so columns get gutter cells and rows get spacer rows."""
+    n = len(head)
+    gut = '<td width="3%"></td>'
+    span = 2 * n - 1
+    gap = f'<tr><td colspan="{span}"><img src="{T}sp-16.svg" alt="" {W} /></td></tr>'
+    def row(cells, tag):
+        parts = []
+        for i, c in enumerate(cells):
+            w = widths[i] if tag == "th" and widths[i] else None
+            attrs = ' align="left"' + (f' width="{w}"' if w else "") + ('' if tag == "th" else ' valign="top"')
+            parts.append(f"<{tag}{attrs}>{c}</{tag}>")
+        return "<tr>" + gut.join(parts) + "</tr>"
+    lines = [row(head, "th")]
+    for r in rows:
+        lines.append(gap)
+        lines.append(row(r, "td"))
+    add('<table width="100%">\n' + "\n".join(lines) + "\n</table>")
+
 
 add("<!-- CodeClaimer, Top.gg long description (v3, Dec 2026). Built by tools/topgg/build_html.py, graphics by tools/topgg/gen.py -->")
 img(T + "hero.svg", "CodeClaimer. One code. One winner. Zero chaos. Private code drops and raffles for Discord.", INV)
 sp()
 bt = lambda f, a, h: f'<a href="{h}"><img src="{T}{f}" alt="{a}" width="100%" style="width:100%;max-width:300px;" /></a>'
-add('<table width="100%" cellpadding="6" cellspacing="0">\n'
+add('<table width="100%">\n'
     f'<tr><td width="50%" align="center">{bt("btn-add.svg", "Add to Discord", INV)}</td><td width="50%" align="center">{bt("btn-vote.svg", "Vote on Top.gg", VOTE)}</td></tr>\n'
     f'<tr><td width="50%" align="center">{bt("btn-support.svg", "Support server", "https://discord.gg/NSt5Rcm8VN")}</td><td width="50%" align="center">{bt("btn-kofi.svg", "Support on Ko-fi", "https://ko-fi.com/artchemylabs")}</td></tr>\n</table>')
 sp()
@@ -53,10 +68,10 @@ table(["Single drop", "Bulk drop", "Raffle"], [[
     "Run <code>/sharecode</code> for one code. A claim card posts instantly and the first claimer gets it.",
     "Run <code>/bulkshare</code> and paste one code per line. Each code gets its own card. Add a message above the drop, like a role ping.",
     "Run <code>/raffle</code> with up to 20 codes and an entry window from 1 minute to 14 days. Winners are drawn at random and pinged. Unused codes go back to the host."]],
-    ["33%", "33%", None])
+    ["31%", "31%", None])
 sp()
 g = lambda f, a: f'<img src="{B}{f}" alt="{a}" width="100%" style="width:100%;border-radius:12px;" />'
-add('<table width="100%" cellpadding="0" cellspacing="0">\n<tr>'
+add('<table width="100%">\n<tr>'
     f'<td width="49%" valign="top">{g("codeclaimer-1.jpg", "A CodeClaimer claim card for Hollow Knight on Steam with a Claim code button")}</td>'
     '<td width="2%"></td>'
     f'<td width="49%" valign="top">{g("codeclaimer-3.jpg", "A CodeClaimer raffle card with three prizes and an Enter button")}</td>'
@@ -75,7 +90,7 @@ table(["Feature", "What it does"], [
     ["<strong>Last call</strong>", "Codes get one more push 24 hours before they expire. Raffles get a closing soon note an hour before the draw"],
     ["<strong>Mod approval</strong>", "Big roundups wait for a mod to approve them before they post"],
     ["<strong>60 day cleanup</strong>", "Optional. Clears cards older than 60 days and DMs each code back to the person who shared it"],
-    ["<strong>Welcome card</strong>", "New servers get a setup card with a test drop button, so mods can try CodeClaimer safely"]], ["30%", None])
+    ["<strong>Welcome card</strong>", "New servers get a setup card with a test drop button, so mods can try CodeClaimer safely"]], ["28%", None])
 sp()
 text("<em>Resurfacing and cleanup are mod only, off by default, and set per channel.</em>")
 
@@ -88,7 +103,7 @@ table(["Protection", "What it does"], [
     ["<strong>Claim cooldown</strong>", "Set a minimum wait between claims per member"],
     ["<strong>Expiration</strong>", "Set a date like 12/31/2026 or a length like 24h or 7d. Cards show a live countdown and lock on their own"],
     ["<strong>Withdraw anytime</strong>", "Posted the wrong code? Right click the card, then Apps › Withdraw code, and it comes straight back to you"],
-    ["<strong>Anti phishing</strong>", "Links are blocked in every field"]], ["30%", None])
+    ["<strong>Anti phishing</strong>", "Links are blocked in every field"]], ["28%", None])
 
 header("h-challenge.svg", "06 Claim challenges")
 text("Pick a mode in <code>/settings</code> so claiming takes more than fast fingers.")
@@ -99,12 +114,12 @@ table(["Mode", "The question"], [
     ["<strong>Hard</strong>", "Solve for x"],
     ["<strong>Difficulty over time</strong>", "Starts Hard and gets easier the longer a drop sits, down to Easy"],
     ["<strong>Periodic table</strong>", "Pick the symbol for a named element"],
-    ["<strong>Random</strong>", "A different mode for every claim"]], ["30%", None])
+    ["<strong>Random</strong>", "A different mode for every claim"]], ["28%", None])
 
 header("h-mod.svg", "07 Mod tools")
 table(["<code>/settings</code>", "<code>/claimlog</code>"], [[
     "One panel with two tabs. <strong>Drops</strong> sets who can share and claim, One per bulk drop, the claim challenge and the cooldown. <strong>Resurfacing and cleanup</strong> runs roundups, last calls and the 60 day cleanup per channel. Changes save instantly.",
-    "See who claimed or won what. Filter by member, by item, or both. Raffle wins are marked."]], ["60%", None])
+    "See who claimed or won what. Filter by member, by item, or both. Raffle wins are marked."]], ["58%", None])
 
 header("h-commands.svg", "08 Commands")
 table(["Command", "What it does"], [
@@ -114,7 +129,7 @@ table(["Command", "What it does"], [
     ["<code>/settings</code>", "All server settings in one panel (mods only)"],
     ["<code>/claimlog</code>", "Claim and raffle history, filterable by member or item (mods only)"],
     ["<code>/help</code>", "How CodeClaimer works"],
-    ["<strong>Withdraw code</strong>", "Right click a drop or raffle, then Apps, to take it back (sharer or mods)"]], ["30%", None])
+    ["<strong>Withdraw code</strong>", "Right click a drop or raffle, then Apps, to take it back (sharer or mods)"]], ["28%", None])
 
 sp(88)
 img(T + "cta.svg", "Got spare keys? Let the claw handle it. Add CodeClaimer.", INV)

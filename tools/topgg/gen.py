@@ -177,19 +177,25 @@ def button(name, label, kind):
 
 
 # ---------- SECTION HEADERS ----------
-def header(name, num, title):
+def header(name, num, title, top=88, bottom=32):
+    """Section header with spacing baked in: top padding separates sections, bottom padding separates header from content."""
     W, H = 1200, 110
-    b = [f'<defs><clipPath id="hc"><rect width="{W}" height="{H}" rx="20"/></clipPath></defs><g clip-path="url(#hc)">',
-         f'<rect width="{W}" height="{H}" fill="{DEEP}"/>',
-         f'<rect width="12" height="{H}" fill="{SKY}"/></g>']
-    b.append(text(BOLD, num, 24, 48, 66, SKY, track=0.08))
+    T = top
+    b = [f'<defs><clipPath id="hc"><rect y="{T}" width="{W}" height="{H}" rx="20"/></clipPath></defs><g clip-path="url(#hc)">',
+         f'<rect y="{T}" width="{W}" height="{H}" fill="{DEEP}"/>',
+         f'<rect y="{T}" width="12" height="{H}" fill="{SKY}"/></g>']
+    b.append(text(BOLD, num, 24, 48, T + 66, SKY, track=0.08))
     tw = BLACK.width(title, 40, 0.04)
-    b.append(text(BLACK, title, 40, 108, 70, WHITE, track=0.04))
+    b.append(text(BLACK, title, 40, 108, T + 70, WHITE, track=0.04))
     lx = 108 + tw + 32
     if lx < W - 60:
-        b.append(f'<rect x="{lx:.0f}" y="54" width="{W-48-lx:.0f}" height="3" fill="{LINE}"/>')
-        b.append(f'<rect x="{W-48-14}" y="49" width="14" height="13" rx="2" fill="{SKY}"/>')
-    save(name, svg(W, H, "".join(b)))
+        b.append(f'<rect x="{lx:.0f}" y="{T + 54}" width="{W-48-lx:.0f}" height="3" fill="{LINE}"/>')
+        b.append(f'<rect x="{W-48-14}" y="{T + 49}" width="14" height="13" rx="2" fill="{SKY}"/>')
+    save(name, svg(W, T + H + bottom, "".join(b)))
+
+
+def spacer(name, h):
+    save(name, svg(1200, h, ""))
 
 
 # ---------- STATS ----------
@@ -299,6 +305,9 @@ for f, n, t in [("h-how.svg", "01", "HOW IT WORKS"), ("h-drop.svg", "02", "THREE
                 ("h-protect.svg", "05", "PROTECTIONS"), ("h-challenge.svg", "06", "CLAIM CHALLENGES"),
                 ("h-mod.svg", "07", "MOD TOOLS"), ("h-commands.svg", "08", "COMMANDS")]:
     header(f, n, t)
+spacer("sp-32.svg", 32)
+spacer("sp-64.svg", 64)
+spacer("sp-88.svg", 88)
 stats()
 steps()
 cta()

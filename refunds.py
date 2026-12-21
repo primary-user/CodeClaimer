@@ -14,7 +14,10 @@ withdrawals and the 60 day cleanup. The rules:
     codes are held. The next time that person uses CodeClaimer they get one
     private note with a button to collect them. Nothing is ever lost.
   * The ledger records every code before anything is sent, so a restart
-    never sends twice and never drops one.
+    never sends twice and never drops one. Once a code reaches its sharer it
+    is blanked from the ledger, and daily backups age out after 7 days.
+  * Codes go to the sharer on record (the person who posted the drop), never
+    to the server owner.
 
 The one time sweep finds codes nobody can claim:
   left       the server no longer has CodeClaimer
@@ -85,6 +88,7 @@ def init_tables() -> None:
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_refunds_status ON refunds (status, sharer_id)")
+        db._add_columns(conn, "refunds", [("kind", "TEXT NOT NULL DEFAULT 'normal'")])
         conn.execute("""
             CREATE TABLE IF NOT EXISTS guild_departures (
                 guild_id INTEGER PRIMARY KEY,
@@ -138,11 +142,11 @@ def _set_flag(key: str, value: int) -> None:
 # Queue
 # ---------------------------------------------------------------------------
 
-def enqueue(gone: dict, reason: str, detail: str = "") -> bool:
+def enqueue(gone: dict, reason: str, detail: str = "", kind: str = "normal") -> bool:
     """
     Queue one code that has already been removed from shared_codes.
-    Test drops are never returned. Codes with no sharer are logged and kept in
-    the ledger as no_sharer so they can still be looked up.
+    Test drops are never returned. Codes with no sharer on record can't go
+    anywhere: the ledger notes them as no_sharer without keeping the code.
     """
     if gone.get("is_test"):
         return False
@@ -152,13 +156,14 @@ def enqueue(gone: dict, reason: str, detail: str = "") -> bool:
             """
             INSERT OR IGNORE INTO refunds
                 (message_id, sharer_id, sharer_name, guild_id, guild_name, item_name, platform,
-                 product_code, expires_at, posted_at, reason, detail, status, queued_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 product_code, expires_at, posted_at, reason, detail, status, queued_at, kind)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (gone.get("message_id"), gone.get("sharer_id"), gone.get("sharer_name"), gone.get("guild_id"),
              guild_name(gone.get("guild_id")), gone.get("item_name") or "Code", gone.get("platform") or "",
-             gone["product_code"], gone.get("expires_at") or "", gone.get("created_at"), reason, detail,
-             status, db.now_iso()),
+             gone["product_code"] if gone.get("sharer_id") else "",   # nobody to return it to: keep no copy
+             gone.get("expires_at") or "", gone.get("created_at"), reason, detail,
+             status, db.now_iso(), kind),
         )
         conn.commit()
     if status == "no_sharer":
@@ -172,12 +177,21 @@ def _rows(sql: str, args=()) -> list[dict]:
         return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
+DELIVERED = ("sent", "collected")
+
+
 def _mark(ids: list[int], status: str) -> None:
+    """Update status. Once a code has reached its sharer it is blanked from the ledger: we keep that
+    it went back, never the code itself. Held codes keep theirs, it's the only copy."""
     if not ids:
         return
     with db.get_db() as conn:
-        conn.executemany("UPDATE refunds SET status = ?, done_at = ? WHERE id = ?",
-                         [(status, db.now_iso(), i) for i in ids])
+        if status in DELIVERED:
+            conn.executemany("UPDATE refunds SET status = ?, done_at = ?, product_code = '' WHERE id = ?",
+                             [(status, db.now_iso(), i) for i in ids])
+        else:
+            conn.executemany("UPDATE refunds SET status = ?, done_at = ? WHERE id = ?",
+                             [(status, db.now_iso(), i) for i in ids])
         conn.commit()
 
 
@@ -198,15 +212,13 @@ def reason_line(reason: str, name: str, detail: str, n: int) -> str:
     if reason == "departed":
         return f"from **{where or 'a server'}**, which removed CodeClaimer"
     if reason == "no_server":
-        return "from an old drop whose card is gone, so nobody could claim it" if n == 1 else \
-               "from old drops whose cards are gone, so nobody could claim them"
+        return "from an old drop whose card is gone" if n == 1 else "from old drops whose cards are gone"
     if reason == "missing":
         base = "whose card was deleted" if n == 1 else "whose cards were deleted"
         return f"{base} in **{where}**" if where else base
     if reason == "hidden":
         place = f"a channel in **{where}**" if where else "a channel"
-        them = "it" if n == 1 else "them"
-        return f"posted in {place} that CodeClaimer can no longer see, so nobody could claim {them}"
+        return f"posted in {place} that CodeClaimer can no longer see"
     if reason == "cleared":
         return f"{detail or 'cleared as old codes'}" + (f" in **{where}**" if where else "")
     if reason == "deleted":
@@ -231,9 +243,20 @@ def _item_line(r: dict) -> str:
     return line
 
 
+PRIVACY_LINE = ("Your codes stay private. CodeClaimer only stores them to deliver them. They never appear in "
+                "logs or to moderators, and these are deleted from our records within a week of reaching you.")
+PRIVACY_LINE_ONE = ("Your code stays private. CodeClaimer only stores codes to deliver them. They never appear in "
+                    "logs or to moderators, and this one is deleted from our records within a week of reaching you.")
+
+
 def build_message(items: list[dict]) -> dict:
-    """Send kwargs for one sharer: content, embed and, past INLINE_MAX, a codes.txt file."""
+    """
+    Send kwargs for one sharer: content, embed and, past INLINE_MAX, a codes.txt file.
+    Codes from the one time sweep get the apology version (approved by David, Dec 21 2026).
+    """
     n = len(items)
+    one = n == 1
+    sweep = any(r.get("kind") == "sweep" for r in items)
     groups: dict[tuple, int] = {}
     for r in items:
         key = (r["reason"], r.get("guild_name") or "", r.get("detail") or "")
@@ -242,22 +265,40 @@ def build_message(items: list[dict]) -> dict:
              for (reason, name, detail), c in sorted(groups.items(), key=lambda kv: -kv[1])]
     expired = sum(1 for r in items if clean_expiration(r.get("expires_at")) and is_expired(r.get("expires_at")))
 
-    title = "↩️ Your code is back" if n == 1 else "↩️ Your codes are back"
-    lead = ("Nobody claimed this code, so it's yours again." if n == 1
-            else f"Nobody claimed these {n} codes, so they're yours again.")
-    desc = lead + "\n\n" + "\n".join(lines)
+    title = "↩️ Your code is back" if one else "↩️ Your codes are back"
+    if sweep:
+        desc = ("Sorry for the unexpected message.\n\n"
+                + ("We cleaned up CodeClaimer's database and found a code you shared that went dark after server "
+                   "changes and updates. Nobody claimed it, and its card can no longer be reached on the server, "
+                   "so nobody can claim it now. Rather than leave it stuck, we're sending it back to you."
+                   if one else
+                   "We cleaned up CodeClaimer's database and found codes you shared that went dark after server "
+                   "changes and updates. Nobody claimed them, and their cards can no longer be reached on the "
+                   "server, so nobody can claim them now. Rather than leave them stuck, we're sending them back "
+                   "to you.")
+                + "\n\n**What happened**\n" + "\n".join(lines))
+    else:
+        desc = (("Nobody claimed this code, so it's yours again." if one
+                 else f"Nobody claimed these {n} codes, so they're yours again.") + "\n\n" + "\n".join(lines))
     if expired:
-        desc += f"\n\n{_plural(expired, 'code has', 'codes have')} passed the expiry date set on the drop."
+        desc += ("\n\nIt has passed the expiry date set on the drop." if one else
+                 f"\n\n{_plural(expired, 'code has', 'codes have')} passed the expiry date set on the drop.")
 
     inline = "\n\n".join(f"{_item_line(r)}\n{r['product_code']}" for r in items)
     use_file = n > INLINE_MAX or len(inline) > 1900
     if use_file:
-        desc += "\n\nEvery code is in the attached file, one per block, ready to copy."
+        desc += "\n\nEvery code is in the attached file, ready to copy."
         content = f"Your {n} codes are in the file below."
     else:
-        desc += "\n\nOn mobile, long-press the list above and tap Copy Text. On desktop you can select one code."
+        desc += "\n\nOn mobile, long-press the list above and tap Copy Text."
         content = inline
-    desc += f"\n-# [Add CodeClaimer to your server]({cards.INVITE_URL})  ·  [Vote on Top.gg]({cards.VOTE_URL})"
+    if sweep:
+        desc += ("\n\n" + ("It's yours again to use or share. Thanks for sharing it with your community."
+                            if one else
+                            "They're yours again to use or share. Thanks for sharing them with your community."))
+    desc += "\n\n-# " + (PRIVACY_LINE_ONE if one else PRIVACY_LINE)
+    if not sweep:
+        desc += f"\n-# [Add CodeClaimer to your server]({cards.INVITE_URL})  ·  [Vote on Top.gg]({cards.VOTE_URL})"
     embed = discord.Embed(title=title, description=desc[:4000], color=cards.NAVY)
 
     kwargs = dict(content=content, embed=embed, allowed_mentions=cards.NO_MENTIONS)
@@ -560,7 +601,7 @@ async def run_sweep() -> None:
         queued = 0
         for r, reason in found:
             gone = db.delete_code(r["message_id"])   # None if someone claimed it during the sweep
-            if gone and enqueue(gone, reason):
+            if gone and enqueue(gone, reason, kind="sweep"):
                 queued += 1
         _set_flag(SWEEP_FLAG, 1)
         log.info("Refund sweep LIVE done: queued=%d backfilled=%d. DMs go out over the next minutes.",

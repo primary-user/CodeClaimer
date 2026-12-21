@@ -2,7 +2,7 @@
 Section headers carry 88 units above and 32 below. sp-32 separates blocks inside a section."""
 INV = "https://discord.com/oauth2/authorize?client_id=1511758084194832495&permissions=84992&integration_type=0&scope=bot+applications.commands"
 VOTE = "https://top.gg/bot/1511758084194832495/vote"
-REF = "469e3d4e2a28141d9eafc2fc5c90886b40591346"  # commit holding the current graphics, pinned so caches never serve stale art
+REF = "dc301878c5aa697609079d4385f7d2fcd80f63a8"  # commit holding the current graphics, pinned so caches never serve stale art
 B = f"https://raw.githubusercontent.com/primary-user/CodeClaimer/{REF}/listing/"
 T = B + "topgg/"
 W = 'width="100%" style="width:100%;"'

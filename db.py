@@ -19,7 +19,8 @@ from datetime import datetime, timedelta, timezone
 log = logging.getLogger("codeclaimer.db")
 
 DB_PATH = os.getenv("DB_PATH", "data/codes.db")
-BACKUPS_KEPT = 2
+BACKUPS_KEPT = 2          # boot copies
+DAILY_BACKUPS_KEPT = 7    # one copy per day, so a burst of restarts can't wipe the history
 
 _db_dir = os.path.dirname(DB_PATH)
 if _db_dir:
@@ -96,6 +97,35 @@ def backup_db() -> None:
         log.info("Database backed up to %s (%.1f MB)", target, size / 1e6)
     except Exception:
         log.exception("Database backup failed; continuing without one")
+    daily_backup()
+
+
+def daily_backup() -> None:
+    """One copy per UTC day in backups/daily-YYYYMMDD.db, newest DAILY_BACKUPS_KEPT kept."""
+    if not os.path.exists(DB_PATH):
+        return
+    try:
+        backup_dir = os.path.join(os.path.dirname(DB_PATH) or ".", "backups")
+        os.makedirs(backup_dir, exist_ok=True)
+        target = os.path.join(backup_dir, f"daily-{datetime.now(timezone.utc):%Y%m%d}.db")
+        if os.path.exists(target):
+            return
+        size = os.path.getsize(DB_PATH)
+        if shutil.disk_usage(backup_dir).free < size * 3 + 20 * 1024 * 1024:
+            log.warning("Daily backup skipped: volume is short on space")
+            return
+        src = sqlite3.connect(DB_PATH, timeout=10)
+        dst = sqlite3.connect(target)
+        with dst:
+            src.backup(dst)
+        dst.close()
+        src.close()
+        dailies = sorted(f for f in os.listdir(backup_dir) if f.startswith("daily-") and f.endswith(".db"))
+        for old in dailies[:-DAILY_BACKUPS_KEPT]:
+            os.remove(os.path.join(backup_dir, old))
+        log.info("Daily backup saved to %s", target)
+    except Exception:
+        log.exception("Daily backup failed")
 
 
 # ---------------------------------------------------------------------------
@@ -480,7 +510,7 @@ def usage_stats() -> dict:
         q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]  # noqa: E731
         stats = {
             "live_codes":      q("SELECT COUNT(*) FROM shared_codes WHERE is_test = 0"),
-            "live_code_guilds": q("SELECT COUNT(DISTINCT guild_id) FROM shared_codes"),
+            "live_code_guilds": q("SELECT COUNT(DISTINCT guild_id) FROM shared_codes WHERE is_test = 0"),
             "claims_total":    q("SELECT COUNT(*) FROM claims_log WHERE source != 'test'"),
             "claims_7d":       q("SELECT COUNT(*) FROM claims_log WHERE source != 'test' AND claimed_at >= ?", d7),
             "claims_30d":      q("SELECT COUNT(*) FROM claims_log WHERE source != 'test' AND claimed_at >= ?", d30),
@@ -499,7 +529,7 @@ def live_codes_in_guild(guild_id: int) -> int:
         return conn.execute("SELECT COUNT(*) FROM shared_codes WHERE guild_id = ?", (guild_id,)).fetchone()[0]
 
 
-def live_code_breakdown(limit: int = 12) -> list[dict]:
+def live_code_breakdown(limit: int | None = 12) -> list[dict]:
     """Unclaimed codes per guild with the age of the oldest, biggest first."""
     with get_db() as conn:
         rows = conn.execute(
@@ -507,9 +537,9 @@ def live_code_breakdown(limit: int = 12) -> list[dict]:
             SELECT guild_id, COUNT(*) AS n, MIN(created_at) AS oldest, MAX(created_at) AS newest,
                    SUM(CASE WHEN expires_at != '' THEN 1 ELSE 0 END) AS with_expiry,
                    COUNT(DISTINCT channel_id) AS channels
-            FROM shared_codes GROUP BY guild_id ORDER BY n DESC LIMIT ?
+            FROM shared_codes WHERE is_test = 0 GROUP BY guild_id ORDER BY n DESC LIMIT ?
             """,
-            (limit,),
+            (limit if limit is not None else -1,),
         ).fetchall()
     return [dict(r) for r in rows]
 

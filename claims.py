@@ -377,10 +377,12 @@ async def withdraw(interaction: discord.Interaction, message: discord.Message) -
             ephemeral=True,
         )
         return
-    returned = await _return_to_sharer(interaction.client, gone, reason="A moderator withdrew it")
+    import refunds
+    queued = refunds.enqueue(gone, "withdrawn")
     await interaction.response.send_message(
-        "Withdrawn. " + ("The code was sent back to the sharer by DM." if returned
-                         else "I couldn't DM the sharer, so the code is gone."),
+        "Withdrawn. " + ("The code goes back to the sharer by DM in a minute." if queued
+                         else "It was a test drop, so there's nothing to send back." if gone.get("is_test")
+                         else "There's no sharer on record, so the code is gone."),
         ephemeral=True,
     )
 
@@ -393,26 +395,10 @@ async def on_card_deleted(message_id: int) -> None:
         return
     import resurface
     await resurface.on_code_gone(gone, "deleted")
-    returned = await _return_to_sharer(_bot, gone, reason="The card was deleted")
-    log.info("Card deleted msg=%d guild=%s code returned=%s", message_id, gone.get("guild_id"),
-             "yes" if returned else "no")
-
-
-async def _return_to_sharer(client, row: dict, reason: str) -> bool:
-    sharer_id = row.get("sharer_id")
-    if not sharer_id or row.get("is_test"):
-        return False
-    try:
-        user = client.get_user(sharer_id) or await client.fetch_user(sharer_id)
-        guild = client.get_guild(row.get("guild_id") or 0)
-        where = f" in {guild.name}" if guild else ""
-        await cards.send_dm_code(user, cards.reveal_embed(
-            row["item_name"], row.get("platform") or "", row["product_code"], row.get("expires_at") or "",
-            note=f"{reason}{where} before anyone claimed it.", title="↩️ Your code is back",
-        ), row["product_code"])
-        return True
-    except (discord.HTTPException, discord.NotFound):
-        return False
+    import refunds
+    queued = refunds.enqueue(gone, "deleted")
+    log.info("Card deleted msg=%d guild=%s code queued for sharer=%s", message_id, gone.get("guild_id"),
+             "yes" if queued else "no")
 
 
 _bot = None

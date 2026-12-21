@@ -12,6 +12,8 @@ Logs only when a count changes or a post fails, so the log stays quiet.
 import logging
 import os
 
+import time
+
 import aiohttp
 
 log = logging.getLogger("codeclaimer.botlists")
@@ -43,6 +45,8 @@ def targets(bot_id: int) -> list[dict]:
 
 
 _last: dict[str, int] = {}
+_last_at: dict[str, float] = {}
+RESEND_SECONDS = 24 * 3600   # the count only goes out when it changes, plus once a day
 
 
 async def _post(session: aiohttp.ClientSession, t: dict, count: int) -> tuple[int, str]:
@@ -60,6 +64,8 @@ async def post_all(session: aiohttp.ClientSession | None, bot_id: int, count: in
     if session is None:
         return
     for t in targets(bot_id):
+        if _last.get(t["name"]) == count and time.monotonic() - _last_at.get(t["name"], 0) < RESEND_SECONDS:
+            continue
         try:
             status, text = await _post(session, t, count)
             if status >= 400:
@@ -67,6 +73,7 @@ async def post_all(session: aiohttp.ClientSession | None, bot_id: int, count: in
                 continue
             if _last.get(t["name"]) != count:
                 log.info("%s server count posted: %d", t["name"], count)
-                _last[t["name"]] = count
+            _last[t["name"]] = count
+            _last_at[t["name"]] = time.monotonic()
         except Exception as e:
             log.warning("%s stats failed: %s", t["name"], e)

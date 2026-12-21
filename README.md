@@ -30,7 +30,8 @@ Share spare game keys and codes without posting them in public. A code stays hid
 - **Animated claw tiles.** Each card shows the brand claw for its state: a light tile that teases the gift while live, a navy tile where the claw takes the gift and a check lands once claimed, and a grey empty claw when expired or withdrawn.
 - **Resurfacing (mods only, off by default).** Mods pick channels in /settings > Resurfacing. When codes get buried, one small roundup card lists the 5 expiring soonest with a claim menu and a private Browse all list. Triggered by chat activity (Light, Standard, Busy) and or a fixed schedule (48 hours, 7, 14 or 30 days). Roundups over 25 codes can wait for a mod's Approve in a mod updates channel. Codes only resurface in the channel they were posted in.
 - **Last call and raffle closing soon** posts in resurfacing channels.
-- **60 day cleanup (off by default).** Deletes old unclaimed cards and DMs each code back to its sharer.
+- **60 day cleanup (off by default).** Deletes old unclaimed cards and sends the codes back to their sharers.
+- **Codes always find their way back.** Unclaimed codes that leave a drop (cleanup, deleted cards, a mod's withdraw, a server removing CodeClaimer) go back to the sharer in one DM per person, never one per code, with the reason. More than 10 codes come as a codes.txt file. If the DM can't be delivered, the codes are held and the sharer gets a private Get my codes button the next time they use CodeClaimer. Codes from a server that removes CodeClaimer go back 7 days later, unless it's added back first.
 - **Link blocking** in every field.
 - **Claim log** for mods, including raffle wins.
 
@@ -83,6 +84,7 @@ Challenge modes: Easy, Medium, Hard, Difficulty Over Time, Periodic Table, Rando
 | `refresh.py` | One time redraw of pre v2 cards |
 | `welcome.py` | Welcome card and test drop for newly added servers |
 | `botlists.py` | Server counts for Top.gg and other bot lists |
+| `refunds.py` | Unclaimed codes going back to sharers, one DM each, held codes, the one time left behind sweep |
 | `commands.py` | Slash commands and panels |
 | `challenges.py` | Claim challenge generators |
 | `parsing.py` | Input cleaning, link blocking, expirations, bulk format |
@@ -102,10 +104,13 @@ Railway, one worker, a volume mounted at `/app/data`.
 | `DBOTS_TOKEN` | Optional. Server count to discord.bots.gg |
 | `DISCORDS_TOKEN` | Optional. Server count to discords.com (`DISCORDS_URL` overrides the endpoint) |
 | `CLAW_TILES` | Optional. `0` hides the claw tiles |
+| `REFUND_SWEEP` | `dry` (default) logs what the one time left behind sweep would return. `live` runs it once. `off` skips it |
 
-On every boot the database is copied to `data/backups/` (newest 2 kept) before migrations run. Migrations only add tables and columns, so cards posted by any earlier version keep working.
+On every boot the database is copied to `data/backups/` (newest 2 kept) before migrations run, plus one copy per day (newest 7 kept). Migrations only add tables and columns, so cards posted by any earlier version keep working.
 
-Logs show one line per drop, claim, raffle entry, draw, join and leave, plus a daily stats line.
+Logs show one line per drop, claim, raffle entry, draw, join, leave and refund, plus a daily stats line listing every server with open codes and an expiry check on each boot.
+
+Only changes to the bot's own files (`*.py` at the top level, `requirements.txt`, `Procfile`, `railway.json`) trigger a Railway deploy. Listing art, tools and docs don't restart the bot.
 
 ## License
 

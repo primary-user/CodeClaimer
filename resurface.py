@@ -723,15 +723,17 @@ def old_codes(guild_id: int) -> list[dict]:
 
 
 async def clear_codes(guild_id: int, rows: list[dict], reason: str) -> int:
-    by_sharer: dict[int, list[dict]] = {}
-    cleared = 0
+    """Delete old cards and queue their codes for the sharers. refunds.py sends one DM per sharer."""
+    import refunds
+    cleared, sharers = 0, set()
     for r in rows:
         gone = db.delete_code(r["message_id"])   # row first, so the delete event finds nothing to return
         if gone is None:
             continue
         cleared += 1
+        refunds.enqueue(gone, "cleared", reason)
         if gone.get("sharer_id"):
-            by_sharer.setdefault(gone["sharer_id"], []).append(gone)
+            sharers.add(gone["sharer_id"])
         ch = await _channel(gone.get("channel_id") or 0)
         if ch is not None:
             try:
@@ -740,24 +742,7 @@ async def clear_codes(guild_id: int, rows: list[dict], reason: str) -> int:
                 pass
         await on_code_gone(gone, "cleared")
         await asyncio.sleep(0.4)
-    guild = _bot.get_guild(guild_id)
-    where = f" in {guild.name}" if guild else ""
-    for sharer_id, items in by_sharer.items():
-        try:
-            user = _bot.get_user(sharer_id) or await _bot.fetch_user(sharer_id)
-            chunk = f"↩️ {reason}{where}, so your unclaimed codes are back with you:\n"
-            for it in items:
-                line = f"**{cards.item_label(it['item_name'], it.get('platform'))}**\n```\n{it['product_code']}\n```\n"
-                if len(chunk) + len(line) > 1900:
-                    await user.send(chunk)
-                    chunk = ""
-                chunk += line
-            if chunk:
-                await user.send(chunk)
-        except discord.HTTPException:
-            pass
-        await asyncio.sleep(0.5)
-    log.info("Cleanup guild=%d cleared=%d sharers=%d reason=%r", guild_id, cleared, len(by_sharer), reason)
+    log.info("Cleanup guild=%d cleared=%d sharers=%d reason=%r", guild_id, cleared, len(sharers), reason)
     return cleared
 
 
@@ -771,7 +756,7 @@ async def cleanup_loop():
                 continue
             rows = old_codes(gid)
             if rows:
-                await clear_codes(gid, rows, f"Codes older than {CLEANUP_DAYS} days were cleared")
+                await clear_codes(gid, rows, f"cleared after {CLEANUP_DAYS} days unclaimed")
     except Exception:
         log.exception("Cleanup loop failed")
 
@@ -875,8 +860,8 @@ class CleanupPreview(ui.LayoutView):
             return
         await interaction.response.edit_message(view=_note(f"Clearing {self.n} codes. This can take a few minutes."))
         done = await clear_codes(self.guild_id, old_codes(self.guild_id),
-                                 f"A moderator cleared codes older than {CLEANUP_DAYS} days")
-        await interaction.edit_original_response(view=_note(f"✅ Cleared {done} codes and returned them to their sharers."))
+                                 f"cleared by a moderator after {CLEANUP_DAYS} days unclaimed")
+        await interaction.edit_original_response(view=_note(f"✅ Cleared {done} codes. They go back to their sharers, one DM each."))
 
     async def _cancel(self, interaction: discord.Interaction):
         await interaction.response.edit_message(view=_note("Cancelled. Nothing was cleared."))

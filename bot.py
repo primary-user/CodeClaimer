@@ -13,6 +13,7 @@ router, and the background loops. Feature code lives in:
   resurface.py   roundups, last call, raffle reminders, 60 day cleanup
   welcome.py     welcome card and test drop for newly added servers
   botlists.py    server counts for Top.gg and the other bot lists
+  refunds.py     unclaimed codes going back to sharers, one DM each
   commands.py    slash commands and panels
 """
 import asyncio
@@ -30,10 +31,11 @@ import claims
 import db
 import raffle
 import refresh
+import refunds
 import resurface
 import welcome
 from commands import ALL_COMMANDS
-from parsing import is_expired
+from parsing import clean_expiration, is_expired, parse_expiration_datetime
 
 logging.basicConfig(
     level=logging.INFO,
@@ -41,6 +43,8 @@ logging.basicConfig(
     stream=sys.stdout,
 )
 logging.getLogger("discord").setLevel(logging.WARNING)
+# CodeClaimer never joins voice. This stops the PyNaCl warning on every boot.
+discord.VoiceClient.warn_nacl = False
 log = logging.getLogger("codeclaimer")
 
 BOT_TOKEN = os.getenv("DISCORD_TOKEN")
@@ -62,6 +66,8 @@ class CodeBot(commands.Bot):
         refresh.init_table()
         resurface.init_tables()
         welcome.init_table()
+        refunds.init_tables()
+        refunds.bind(self)
         await cards.ensure_emojis(self)
         claims.bind(self)
         self.http_session = aiohttp.ClientSession()
@@ -95,6 +101,7 @@ ROUTES = {
     raffle.ENTER_CUSTOM_ID: raffle.handle_enter,
     raffle.HOST_CUSTOM_ID:  raffle.handle_host_leftovers,
     resurface.PICK_ID:      resurface.handle_pick,
+    refunds.COLLECT_ID:     refunds.handle_collect,
 }
 
 # custom_id prefix -> handler(interaction, suffix). The suffix carries an id.
@@ -114,6 +121,8 @@ ROUTES.update({
 
 @bot.event
 async def on_interaction(interaction: discord.Interaction):
+    if interaction.type in (discord.InteractionType.application_command, discord.InteractionType.component):
+        asyncio.create_task(refunds.maybe_notify(interaction))
     if interaction.type is not discord.InteractionType.component:
         return
     custom_id = (interaction.data or {}).get("custom_id", "")
@@ -198,8 +207,10 @@ async def update_presence():
 async def daily_stats():
     try:
         s = db.usage_stats()
+        s.update({f"refunds_{k}": v for k, v in refunds.stats().items()})
         log.info("Stats guilds=%d %s", len(bot.guilds), " ".join(f"{k}={v}" for k, v in s.items()))
-        for r in db.live_code_breakdown():
+        db.daily_backup()
+        for r in db.live_code_breakdown(limit=None):
             g = bot.get_guild(r["guild_id"] or 0)
             log.info("Live codes guild=%s name=%r members=%s codes=%d channels=%d with_expiry=%d oldest=%s newest=%s",
                      r["guild_id"], g.name if g else "(left)", g.member_count if g else "-", r["n"],
@@ -230,12 +241,35 @@ async def on_ready():
             loop.start()
     raffle.start(bot)
     resurface.start(bot)
+    refunds.start(bot)
     asyncio.create_task(refresh.run(bot))
+    if not getattr(bot, "_expiry_reported", False):
+        bot._expiry_reported = True
+        expiry_report()
+
+
+def expiry_report() -> None:
+    """Once per boot: open codes with an expiry the bot can read, and the ones it can't.
+    Unreadable ones never expire on their own. Logs message ids and the raw text, never codes."""
+    try:
+        rows = db.codes_with_expiry()
+        readable = [r for r in rows if parse_expiration_datetime(r["expires_at"]) is not None]
+        unreadable = [r for r in rows if clean_expiration(r["expires_at"]) and r not in readable]
+        overdue = sum(1 for r in readable if is_expired(r["expires_at"]))
+        log.info("Expiry check: %d open codes with an expiry, %d readable (%d overdue, expire within 5 minutes), "
+                 "%d unreadable", len(rows), len(readable), overdue, len(unreadable))
+        for r in readable[:50]:
+            log.info("Expiry check readable msg=%d expires=%r", r["message_id"], r["expires_at"])
+        for r in unreadable:
+            log.info("Expiry check UNREADABLE msg=%d expires=%r", r["message_id"], r["expires_at"])
+    except Exception:
+        log.exception("Expiry check failed")
 
 
 @bot.event
 async def on_guild_join(guild: discord.Guild):
     db.seed_guild_settings([guild.id])
+    refunds.on_guild_join(guild)
     log.info("Joined guild=%d name=%r members=%s total_guilds=%d",
              guild.id, guild.name, guild.member_count, len(bot.guilds))
     await welcome.on_guild_join(guild)
@@ -246,6 +280,7 @@ async def on_guild_join(guild: discord.Guild):
 async def on_guild_remove(guild: discord.Guild):
     log.info("Left guild=%d name=%r members=%s live_codes=%d total_guilds=%d",
              guild.id, guild.name, guild.member_count, db.live_codes_in_guild(guild.id), len(bot.guilds))
+    refunds.on_guild_remove(guild)   # codes go back to sharers in 7 days unless CodeClaimer is added back
     await update_presence()
 
 
